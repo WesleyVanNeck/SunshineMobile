@@ -49,6 +49,9 @@ class RtspServer {
     private var server: ServerSocket? = null
     @Volatile private var running = false
 
+    /* The client's stream settings. */
+    @Volatile var onAnnounce: ((Map<String, String>) -> Unit)? = null
+
     fun start() {
         running = true
         Thread({
@@ -161,6 +164,7 @@ class RtspServer {
                     SessionLog.add("  SDP $line")
                 }
                 session?.announce = args
+                onAnnounce?.invoke(args)
                 reply(out, 200, "OK", cseq)
             }
             "PLAY" -> {

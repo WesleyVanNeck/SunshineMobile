@@ -25,6 +25,7 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var addresses: TextView
     private lateinit var button: Button
     private lateinit var pinRow: LinearLayout
     private lateinit var pinInput: EditText
@@ -40,6 +41,10 @@ class MainActivity : Activity() {
             status.text = if (HostService.running)
                 "Running ${s.width}x${s.height}  frames: ${s.frames}  keyframes: ${s.keyFrames}  ${s.bytes / 1024} KB"
             else "Stopped"
+            val l = HostAddresses.list()
+            val a = if (l.isEmpty()) "No network"
+                else "Address for Moonlight:  " + l.joinToString("   ") { "${it.label} ${it.ip}" }
+            if (addresses.text.toString() != a) addresses.text = a // keeps a text selection
             button.text = if (HostService.running) "Stop host" else "Start host"
             pinRow.visibility = if (PairingState.waiting != null) View.VISIBLE else View.GONE
             if (SessionLog.version != shownLogVersion) {
@@ -59,6 +64,7 @@ class MainActivity : Activity() {
             setPadding(pad, pad, pad, pad)
         }
         status = TextView(this).apply { textSize = 14f; gravity = Gravity.CENTER }
+        addresses = TextView(this).apply { textSize = 14f; gravity = Gravity.CENTER; setTextIsSelectable(true) }
         button = Button(this)
 
         pinRow = LinearLayout(this).apply {
@@ -109,7 +115,7 @@ class MainActivity : Activity() {
         }
         logScroll = ScrollView(this).apply { addView(logView) }
 
-        root.addView(status); root.addView(button); root.addView(pinRow); root.addView(copy); root.addView(a11y); root.addView(settingsBtn)
+        root.addView(status); root.addView(addresses); root.addView(button); root.addView(pinRow); root.addView(copy); root.addView(a11y); root.addView(settingsBtn)
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 

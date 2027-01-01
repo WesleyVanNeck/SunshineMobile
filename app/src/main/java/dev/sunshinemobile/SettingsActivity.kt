@@ -37,7 +37,7 @@ class SettingsActivity : Activity() {
         toggle(root, "Middle click = Home", AppSettings.MIDDLE_HOME, false)
 
         header(root, "Video (apply on next Start host)")
-        slider(root, "Bitrate", AppSettings.BITRATE, 2, 60, 20, " Mbps")
+        slider(root, "Maximum bitrate (Moonlight's own setting is used when lower)", AppSettings.BITRATE, 2, 60, 20, " Mbps")
         slider(root, "Encoder frame rate", AppSettings.FPS, 30, 144, 60, " fps")
 
         slider(root, "Error correction: extra data against packet loss (0 = off)", AppSettings.FEC, 0, 50, 20, "%")
@@ -47,6 +47,8 @@ class SettingsActivity : Activity() {
 
         header(root, "Display (applies on next connection, needs root)")
         toggle(root, "Match Moonlight's resolution and frame rate while streaming", AppSettings.MATCH_RES, DisplayMode.defaultOn) { if (it) askRoot() }
+        toggle(root, "Bigger text and buttons on high resolutions while streaming", AppSettings.SCALE_UI, DisplayMode.defaultOn) { if (it) askRoot() }
+        slider(root, "Size of text and buttons (needs the option above)", AppSettings.UI_SIZE, 50, 200, 100, "%")
 
         header(root, "Audio (applies on next connection)")
         toggle(root, "Stream audio", AppSettings.AUDIO_ON, true)

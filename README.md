@@ -15,6 +15,8 @@ Turn an Android phone or tablet into a Moonlight host. No PC needed. Root is opt
 - Gamepads and multi-touch (root only)
 - Start on boot, and restart after being killed (root)
 - Automatic resolution switch to match the Moonlight client (root only, see below)
+- Bigger text and buttons on high resolutions (root)
+- Streaming through Tailscale or ZeroTier
 - Settings screen (pointer speed, bitrate, frame rate)
 
 ## Not supported yet
@@ -38,6 +40,9 @@ disconnect, when the client is silent for 15 seconds, or when you stop the host.
 - Uses `wm size` and `wm density` through `su`. The monitor's real video mode and refresh rate
   do not change, so the monitor itself may show black bars.
 - On by default on x86, off on other devices: **Settings > Display**. Allow root when asked.
+- **Bigger text and buttons:** while streaming, the interface grows with the resolution, so 4K is not
+  tiny. Change the size (50-200%) or turn it off in
+  **Settings > Display**.
 - If the app was killed mid-stream, open it again to restore the display. By hand:
   `su`, then `wm size reset` and `wm density reset`.
 
@@ -48,7 +53,17 @@ disconnect, when the client is silent for 15 seconds, or when you stop the host.
 
 Turning on a root option in Settings checks whether root works.
 
-## Keep running and start on boot
+## Tailscale and ZeroTier
+1. Install the VPN app on this device and on the Moonlight client, and join the same network on both.
+2. In Moonlight choose **Add manually**: a VPN does not pass on automatic discovery. The address is at
+   the top of the app, for example `Tailscale 100.101.102.103`. ZeroTier shows up as `VPN`.
+3. Pair as usual.
+
+- If the VPN app has split tunneling, do not exclude Sunshine Mobile.
+- Use the IPv4 address. Tailscale's IPv6 address works too, but without error correction for video.
+- If the picture stutters, lower the bitrate in Moonlight. The host follows it, up to **Maximum bitrate**.
+- With your own VPN firewall rules, allow TCP 47984, 47989, 48010 and UDP 47998-48000.
+
 Under **Settings > Running**:
 - **Keep running** (root, on by default on x86): the host comes back within seconds when Android, a task
   killer or a force-stop ends it. Use **Stop host** to really stop it. A client that was connected
@@ -89,7 +104,7 @@ height if it stutters, raise it if you have CPU to spare. If a hardware encoder 
 picture, turn on **Force software encoder**.
 
 ## Requirements
-Android 10 (API 29) or newer, and a Moonlight client on the same network.
+Android 10 (API 29) or newer, and a Moonlight client on the same network or VPN.
 
 ## Reporting bugs
 Open an issue and include the log from the app's **Copy log** button.

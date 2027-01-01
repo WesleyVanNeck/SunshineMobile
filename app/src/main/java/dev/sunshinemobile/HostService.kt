@@ -109,6 +109,12 @@ class HostService : Service() {
             try { modeThread.submit { matchClient(s) }.get(45, TimeUnit.SECONDS) }
             catch (e: Exception) { SessionLog.add("DISPLAY switch did not finish: $e") }
         }
+        http.rtsp.onAnnounce = { args ->
+            // Moonlight's setting is for everything that is sent, including error correction.
+            args["x-ml-video.configuredBitrateKbps"]?.trim()?.toLongOrNull()?.takeIf { it > 0 }?.let { kbps ->
+                encoder?.limitBitrate((kbps * 100_000 / (100 + http.video.fecPercent)).coerceAtMost(500_000_000).toInt())
+            }
+        }
         http.onSessionEnd = { http.clientGone(); modeThread.execute { restoreMode() } }
         http.control.onClientGone = { http.clientGone(); modeThread.execute { restoreMode() } }
 
@@ -123,7 +129,12 @@ class HostService : Service() {
     private fun defaultFps() = AppSettings.int(this, AppSettings.FPS, 60)
 
     private fun matchClient(s: LaunchSession) {
-        if (!DisplayMode.enabled(this) || !DisplayMode.apply(this, s.width, s.height)) {
+        if (!DisplayMode.enabled(this)) {
+            if (DisplayMode.scaleEnabled(this)) DisplayMode.scaleOnly(this)
+            resizeEncoder(nativeW, nativeH, defaultFps())
+            return
+        }
+        if (!DisplayMode.apply(this, s.width, s.height)) {
             restoreMode() // a previous client's mode may still be active
             return
         }
@@ -132,6 +143,7 @@ class HostService : Service() {
 
     private fun restoreMode() {
         DisplayMode.restore(this)
+        encoder?.limitBitrate(null)
         resizeEncoder(nativeW, nativeH, defaultFps())
     }
 

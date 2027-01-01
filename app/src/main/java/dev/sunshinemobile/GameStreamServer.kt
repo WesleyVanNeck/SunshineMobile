@@ -4,9 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import android.util.Log
-import java.net.Inet4Address
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -41,7 +39,7 @@ class GameStreamServer(private val ctx: Context) {
     private val sessions = ConcurrentHashMap<String, PairSession>()
     @Volatile private var running = false
     private val sockets = mutableListOf<ServerSocket>()
-    private val rtsp = RtspServer()
+    val rtsp = RtspServer()
     val video = VideoSender(47998)
     val control = EnetControl(47999).also { it.onInput = { p -> InputParser.handle(p) } }
     val audio = AudioSender(48000, ctx)
@@ -183,10 +181,8 @@ class GameStreamServer(private val ctx: Context) {
         }
     }
 
-    private fun hostFor(sock: Socket): String {
-        val a = sock.localAddress
-        return if (a is Inet4Address) a.hostAddress ?: localIp() else localIp()
-    }
+    /* The address the client used, so it also works through a VPN. */
+    private fun hostFor(sock: Socket): String = HostAddresses.urlHost(sock.localAddress)
 
     /* /launch and /resume: remember the session keys, point Moonlight at our RTSP port. */
     private fun launch(uid: String, q: Map<String, String>, host: String, resume: Boolean): String {
@@ -302,10 +298,7 @@ class GameStreamServer(private val ctx: Context) {
         )
     }
 
-    private fun localIp(): String = try {
-        NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
-            .firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress ?: "0.0.0.0"
-    } catch (_: Exception) { "0.0.0.0" }
+    private fun localIp(): String = HostAddresses.list().firstOrNull()?.ip ?: "0.0.0.0"
 
     companion object {
         const val HTTP_PORT = 47989

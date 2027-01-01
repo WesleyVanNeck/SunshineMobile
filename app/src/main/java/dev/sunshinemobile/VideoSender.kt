@@ -2,6 +2,7 @@ package dev.sunshinemobile
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.SocketAddress
 
@@ -19,6 +20,8 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
     /* From the ANNOUNCE SDP (x-nv-video[0].packetSize). Moonlight sent 1392. */
     private var packetSize = 1392
     private var minParity = 2
+    /* Above this the network drops or splits packets (small MTU, such as 1280 on Tailscale). */
+    @Volatile private var maxPacketSize = Int.MAX_VALUE
     private var announce: Map<String, String>? = null
 
     /* Parity packets as a percentage of the data packets. 0 = off. */
@@ -73,6 +76,9 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
                     pings++
                     val from = p.socketAddress
                     if (client != from) {
+                        // IPv4 splits packets that are too large by itself. IPv6 over a VPN may drop them.
+                        val mtu = if (p.address is Inet6Address) HostAddresses.mtuTo(from) else 0
+                        maxPacketSize = if (mtu >= 1280) (mtu - 48 - 16) / 16 * 16 else Int.MAX_VALUE
                         synchronized(this) {
                             client = from
                             frameIndex = 1
@@ -140,7 +146,11 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
             announce = ann
             packetSize = ann["x-nv-video[0].packetSize"]?.trim()?.toIntOrNull()?.takeIf { it in 256..1456 } ?: 1392
             minParity = ann["x-nv-vqos[0].fec.minRequiredFecPackets"]?.trim()?.toIntOrNull()?.coerceIn(0, 8) ?: 2
+            if (packetSize > maxPacketSize)
+                SessionLog.add("VIDEO packets limited to $maxPacketSize bytes, without error correction. Use the IPv4 address to get it back")
         }
+        val small = packetSize > maxPacketSize
+        val packetSize = minOf(packetSize, maxPacketSize)
 
         val cfg = codecConfig
         val prefix = if (isKey && cfg != null && !startsWithSps(frame)) cfg else ByteArray(0)
@@ -162,7 +172,8 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
         System.arraycopy(frame, 0, body, 8 + prefix.size, frame.size)
 
         // Data + parity packets of one block must fit in 255, and a frame has at most 4 blocks.
-        var fec = fecPercent
+        // Moonlight rebuilds lost packets at the size it asked for, so smaller ones cannot have parity.
+        var fec = if (small) 0 else fecPercent
         var maxShards = 255 * 100 / (100 + fec)
         if (n > maxShards * 4) { fec = 0; maxShards = 255 }
         val blocks = (n + maxShards - 1) / maxShards

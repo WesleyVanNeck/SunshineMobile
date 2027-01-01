@@ -17,6 +17,8 @@ object AppSettings {
     const val SW_HEIGHT = "software_max_height"
     const val SW_FPS = "software_max_fps"
     const val MATCH_RES = "match_client_resolution"
+    const val SCALE_UI = "scale_ui"
+    const val UI_SIZE = "ui_size_pct"
     const val ROOT_TOUCH = "root_touch"
     const val SOFT_KEYBOARD = "soft_keyboard"
     const val KEEP_ALIVE = "keep_alive"

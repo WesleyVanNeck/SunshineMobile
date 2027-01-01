@@ -39,6 +39,8 @@ class ScreenEncoder(
     private var display: VirtualDisplay? = null
     private var thread: Thread? = null
     private var cpu: CpuCapture? = null
+    private var mode: Mode? = null
+    private var clientBitrate = Int.MAX_VALUE
     @Volatile private var gotOutput = false
     private val main = Handler(Looper.getMainLooper())
 
@@ -65,6 +67,19 @@ class ScreenEncoder(
         return list.filter { it !in broken }
     }
 
+    private fun rate(m: Mode) = minOf(bitrate, clientBitrate, if (m.software) 12_000_000 else Int.MAX_VALUE)
+
+    /* What the client's connection can take. Null = no client. Applies immediately. */
+    @Synchronized
+    fun limitBitrate(bps: Int?) {
+        clientBitrate = bps?.coerceAtLeast(500_000) ?: Int.MAX_VALUE
+        val r = rate(mode ?: return)
+        try {
+            codec?.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, r) })
+            if (bps != null) SessionLog.add("VIDEO bitrate ${r / 1000} kbps")
+        } catch (e: Exception) { Log.w(TAG, "bitrate change failed", e) }
+    }
+
     private fun prepare(w: Int, h: Int, fps: Int): Prepared {
         var error: Exception? = null
         for (m in modes()) {
@@ -80,7 +95,6 @@ class ScreenEncoder(
         // Software encoding costs CPU for every pixel: stay within the limits from Settings.
         val scale = if (m.software) minOf(1.0, limits.softwareHeight.toDouble() / minOf(reqW, reqH)) else 1.0
         val fps = if (m.software) minOf(reqFps, limits.softwareFps) else reqFps
-        val rate = if (m.software) minOf(bitrate, 12_000_000) else bitrate
         val c = MediaCodec.createByCodecName(m.name)
         var cpu: CpuCapture? = null
         try {
@@ -89,7 +103,7 @@ class ScreenEncoder(
                 setInteger(MediaFormat.KEY_COLOR_FORMAT,
                     if (m.cpuCopy) MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
                     else MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, rate)
+                setInteger(MediaFormat.KEY_BIT_RATE, rate(m))
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 // No periodic keyframes (they are 5-15x a normal frame and stall the stream every second).
                 // Moonlight asks for one when it loses data; requestKeyFrame() handles that, like Sunshine.
@@ -133,7 +147,7 @@ class ScreenEncoder(
     private fun activate(p: Prepared, fps: Int) {
         width = p.width; height = p.height; this.fps = fps
         gotOutput = false
-        codec = p.codec
+        codec = p.codec; mode = p.mode
         cpu = p.cpu?.also { it.start() }
         thread = Thread({ drainLoop(p.codec) }, "encoder-drain").also { it.start() }
         SessionLog.add("VIDEO encoding ${width}x$height@${p.fps} with ${p.mode}")

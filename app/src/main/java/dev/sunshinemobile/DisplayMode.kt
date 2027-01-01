@@ -22,6 +22,33 @@ object DisplayMode {
     fun enabled(c: Context) = AppSettings.bool(c, AppSettings.MATCH_RES, defaultOn)
     val defaultOn: Boolean get() = Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("x86") == true
 
+    /* Bigger text and buttons on high resolutions. */
+    fun scaleEnabled(c: Context) = AppSettings.bool(c, AppSettings.SCALE_UI, defaultOn)
+
+    /*
+     * Keeps the interface at the same relative size, and with scaling on at least so big that the
+     * short side is 600 dp: the smallest size where Android still uses its tablet layout.
+     */
+    private fun density(c: Context, short: Int): Int {
+        val p = prefs(c)
+        val same = (p.getInt(DPI, 160).toLong() * short / p.getInt(SHORT_SIDE, short)).toInt()
+        if (!scaleEnabled(c)) return same.coerceAtLeast(72)
+        val pct = AppSettings.int(c, AppSettings.UI_SIZE, 100)
+        val dpi = maxOf(same, short * 160 / 600) * pct / 100
+        // Below 320 dp apps no longer fit.
+        return dpi.coerceAtMost(maxOf(same, short * 160 / 320)).coerceAtLeast(72)
+    }
+
+    /* Keeps the resolution, only makes text and buttons bigger. */
+    @Synchronized
+    fun scaleOnly(c: Context) {
+        val p = prefs(c)
+        if (!p.contains(SIZE) && !saveCurrent(c)) return
+        val dpi = density(c, p.getInt(SHORT_SIDE, 720))
+        if (Su.run("wm density $dpi && echo scaled")?.contains("scaled") == true) SessionLog.add("DISPLAY scaled to ${dpi}dpi")
+        else restore(c)
+    }
+
     private fun prefs(c: Context) = c.getSharedPreferences("display_restore", Context.MODE_PRIVATE)
 
     fun hasRoot(): Boolean = Su.run("id", 30)?.contains("uid=0") == true
@@ -39,9 +66,7 @@ object DisplayMode {
         val sideways = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
         val w = if (sideways) height else width
         val h = if (sideways) width else height
-        // Scale the density too, so the UI keeps its relative size.
-        val dpi = (p.getInt(DPI, 160).toLong() * minOf(w, h) / p.getInt(SHORT_SIDE, minOf(w, h)))
-            .toInt().coerceAtLeast(72)
+        val dpi = density(c, minOf(w, h))
 
         val out = Su.run("wm size ${w}x$h && wm density $dpi && wm size")
         val now = out?.let { find(it, "Override size") ?: find(it, "Physical size") }
