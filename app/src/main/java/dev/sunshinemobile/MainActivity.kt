@@ -136,9 +136,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQ_CAPTURE && resultCode == RESULT_OK && data != null) {
-            startForegroundService(Intent(this, HostService::class.java)
-                .putExtra(HostService.EXTRA_CODE, resultCode)
-                .putExtra(HostService.EXTRA_DATA, data))
+            HostService.start(this, resultCode, data)
         }
     }
 

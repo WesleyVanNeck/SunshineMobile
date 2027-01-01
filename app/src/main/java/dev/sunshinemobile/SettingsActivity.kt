@@ -29,6 +29,10 @@ class SettingsActivity : Activity() {
         slider(root, "Touch smoothness: segment length (lower = more real-time, more CPU)", AppSettings.SEGMENT, 1, 40, 10, " ms")
         slider(root, "Screen edge margin (keeps taps away from Home/Back gestures)", AppSettings.EDGE, 0, 60, 28, " dp")
         toggle(root, "Multi-touch and gamepads through root (applies on next Start host)", AppSettings.ROOT_TOUCH, DisplayMode.defaultOn) { if (it) askRoot() }
+        toggle(root, "Show on-screen keyboard even if a physical keyboard is connected (root)", AppSettings.SOFT_KEYBOARD, DisplayMode.defaultOn) { on ->
+            if (on) askRoot()
+            Thread { SoftKeyboard.set(on) }.start()
+        }
         toggle(root, "Right click = Back", AppSettings.RIGHT_BACK, false)
         toggle(root, "Middle click = Home", AppSettings.MIDDLE_HOME, false)
 
@@ -48,6 +52,16 @@ class SettingsActivity : Activity() {
         toggle(root, "Stream audio", AppSettings.AUDIO_ON, true)
         slider(root, "Audio bitrate", AppSettings.AUDIO_KBPS, 32, 192, 96, " kbps")
         toggle(root, "Audio test tone (sends a 440 Hz beep, for debugging)", AppSettings.AUDIO_TEST, false)
+
+        header(root, "Running")
+        toggle(root, "Start host on boot (without root: a notification to tap)", AppSettings.AUTOSTART, false) { on ->
+            if (on) askRoot()
+            Thread { KeepAlive.settingsChanged(applicationContext) }.start()
+        }
+        toggle(root, "Keep running: restart the host if Android kills it (root). Stop it with Stop host", AppSettings.KEEP_ALIVE, DisplayMode.defaultOn) { on ->
+            if (on) askRoot()
+            Thread { KeepAlive.settingsChanged(applicationContext) }.start()
+        }
 
         root.addView(Button(this).apply {
             text = "Reset to defaults"

@@ -1,15 +1,20 @@
 package dev.sunshinemobile
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -28,7 +33,7 @@ class HostService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { shutdown(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) { shutdown(byUser = true); return START_NOT_STICKY }
         if (running) return START_NOT_STICKY
 
         startInForeground()
@@ -41,6 +46,16 @@ class HostService : Service() {
 
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val projection = mpm.getMediaProjection(resultCode, data)
+
+        projection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (!running) return
+                // Newer Android versions end every capture when the screen locks: that is not the user's choice.
+                val locked = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+                SessionLog.add("HOST Android ended the screen capture (locked=$locked)")
+                shutdown(byUser = !locked)
+            }
+        }, Handler(Looper.getMainLooper()))
 
         val dm = resources.displayMetrics
         // Use the real panel size (incl. system bars) and always landscape: games run in
@@ -84,7 +99,11 @@ class HostService : Service() {
             }
         } catch (e: Exception) { Log.w(TAG, "wifi lock failed", e) }
 
-        modeThread.execute { RootInput.start(applicationContext) }
+        modeThread.execute {
+            KeepAlive.hostStarted(applicationContext)
+            if (SoftKeyboard.enabled(applicationContext)) SoftKeyboard.set(true)
+            RootInput.start(applicationContext)
+        }
         http.onSessionStart = { s ->
             // Wait for the switch, so the very first frame already has the client's resolution.
             try { modeThread.submit { matchClient(s) }.get(45, TimeUnit.SECONDS) }
@@ -131,16 +150,17 @@ class HostService : Service() {
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     }
 
-    private fun shutdown() {
+    private fun shutdown(byUser: Boolean = false) {
+        KeepAlive.hostStopped(applicationContext, byUser)
         encoder?.stop(); encoder = null
         try { wifiLock?.release() } catch (_: Exception) {}
         wifiLock = null
+        running = false
         http.stop(); nsd.stop()
         if (!modeThread.isShutdown) {
             modeThread.execute { RootInput.stop(); DisplayMode.restore(applicationContext) }
             modeThread.shutdown() // still runs what is queued
         }
-        running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -159,6 +179,12 @@ class HostService : Service() {
         const val EXTRA_DATA = "data"
         private const val TAG = "HostService"
         @Volatile var running = false
+
+        fun start(c: Context, resultCode: Int, data: Intent) {
+            c.startForegroundService(Intent(c, HostService::class.java)
+                .putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data))
+        }
+
         @Volatile var stats = Stats(0, 0)
     }
 }

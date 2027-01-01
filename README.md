@@ -13,6 +13,7 @@ Turn an Android phone or tablet into a Moonlight host. No PC needed. Root is opt
 - Audio (stereo)
 - Error correction for video and audio
 - Gamepads and multi-touch (root only)
+- Start on boot, and restart after being killed (root)
 - Automatic resolution switch to match the Moonlight client (root only, see below)
 - Settings screen (pointer speed, bitrate, frame rate)
 
@@ -46,6 +47,22 @@ disconnect, when the client is silent for 15 seconds, or when you stop the host.
   Superuser, then close and reopen Sunshine Mobile.
 
 Turning on a root option in Settings checks whether root works.
+
+## Keep running and start on boot
+Under **Settings > Running**:
+- **Keep running** (root, on by default on x86): the host comes back within seconds when Android, a task
+  killer or a force-stop ends it. Use **Stop host** to really stop it. A client that was connected
+  has to reconnect.
+- **Start host on boot** (off by default): with root the host starts by itself. Without root you get a
+  notification to tap.
+
+Both let the app capture the screen without asking each time. With a PIN or password, the host can
+only start after the device has been unlocked.
+
+## On-screen keyboard with a physical keyboard connected (root)
+Android normally hides its own keyboard while a physical one is connected. Sunshine Mobile turns on
+Android's setting to show it anyway. On by default on x86, and it stays on after the host stops. Turn it
+off in Settings.
 
 ## Gamepads (root)
 Gamepads connected to the Moonlight client appear on the host as wired Xbox 360 controllers, up to

@@ -5,7 +5,6 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import android.view.Display
 import android.view.Surface
-import java.util.concurrent.TimeUnit
 
 /*
  * Switches the main display to the Moonlight client's resolution with "wm size" / "wm density"
@@ -25,7 +24,7 @@ object DisplayMode {
 
     private fun prefs(c: Context) = c.getSharedPreferences("display_restore", Context.MODE_PRIVATE)
 
-    fun hasRoot(): Boolean = su("id", 30)?.contains("uid=0") == true
+    fun hasRoot(): Boolean = Su.run("id", 30)?.contains("uid=0") == true
 
     @Synchronized
     fun apply(c: Context, width: Int, height: Int): Boolean {
@@ -44,7 +43,7 @@ object DisplayMode {
         val dpi = (p.getInt(DPI, 160).toLong() * minOf(w, h) / p.getInt(SHORT_SIDE, minOf(w, h)))
             .toInt().coerceAtLeast(72)
 
-        val out = su("wm size ${w}x$h && wm density $dpi && wm size")
+        val out = Su.run("wm size ${w}x$h && wm density $dpi && wm size")
         val now = out?.let { find(it, "Override size") ?: find(it, "Physical size") }
         if (now == null) {
             SessionLog.add("DISPLAY switch failed: ${out?.trim()}")
@@ -62,7 +61,7 @@ object DisplayMode {
         val p = prefs(c)
         val size = p.getString(SIZE, null) ?: return
         val density = p.getString(DENSITY, null) ?: "reset"
-        val out = su("wm size $size && wm density $density && echo restored")
+        val out = Su.run("wm size $size && wm density $density && echo restored")
         if (out?.contains("restored") == true) {
             p.edit().clear().commit()
             SessionLog.add("DISPLAY restored")
@@ -72,7 +71,7 @@ object DisplayMode {
     }
 
     private fun saveCurrent(c: Context): Boolean {
-        val out = su("wm size; wm density", 30)
+        val out = Su.run("wm size; wm density", 30)
         val size = out?.let { find(it, "Override size") ?: find(it, "Physical size") }
         val dpi = out?.let { find(it, "Override density") ?: find(it, "Physical density") }?.toIntOrNull()
         val sides = size?.split("x")?.mapNotNull { it.toIntOrNull() }
@@ -90,20 +89,4 @@ object DisplayMode {
 
     private fun find(out: String, label: String): String? =
         Regex("$label: *(\\S+)").find(out)?.groupValues?.get(1)
-
-    /* Runs a command as root. Null = no su, or timeout. */
-    private fun su(cmd: String, timeoutSec: Long = 10): String? {
-        var proc: Process? = null
-        return try {
-            proc = Su.shell()
-            proc.outputStream.use { it.write("$cmd\nexit\n".toByteArray()) }
-            if (!proc.waitFor(timeoutSec, TimeUnit.SECONDS)) {
-                SessionLog.add("DISPLAY su timed out"); null
-            } else proc.inputStream.bufferedReader().readText()
-        } catch (e: Exception) {
-            SessionLog.add("DISPLAY ${e.message}"); null
-        } finally {
-            proc?.destroy()
-        }
-    }
 }
