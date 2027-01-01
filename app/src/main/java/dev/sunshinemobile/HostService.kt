@@ -11,11 +11,17 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class HostService : Service() {
-    private var encoder: ScreenEncoder? = null
+    @Volatile private var encoder: ScreenEncoder? = null
     private var wifiLock: WifiManager.WifiLock? = null
     @Volatile private var lastIdrAt = 0L
+    private var nativeW = 0
+    private var nativeH = 0
+    // One thread, so a late "restore" can never overtake the next client's "switch".
+    private val modeThread = Executors.newSingleThreadExecutor()
     private val nsd by lazy { NsdAdvertiser(this) }
     private val http by lazy { GameStreamServer(this) }
 
@@ -50,10 +56,17 @@ class HostService : Service() {
         val w = ((longSide * scale).toInt() / 16) * 16
         val h = ((shortSide * scale).toInt() / 16) * 16
 
+        nativeW = w; nativeH = h
         stats = Stats(w, h)
         encoder = ScreenEncoder(projection, w, h, dm.densityDpi,
-            AppSettings.int(this, AppSettings.FPS, 60),
-            AppSettings.int(this, AppSettings.BITRATE, 20) * 1_000_000) { bytes, key, ptsUs ->
+            defaultFps(),
+            AppSettings.int(this, AppSettings.BITRATE, 20) * 1_000_000,
+            ScreenEncoder.Limits(
+                AppSettings.bool(this, AppSettings.FORCE_SW, false),
+                AppSettings.int(this, AppSettings.SW_HEIGHT, 720),
+                AppSettings.int(this, AppSettings.SW_FPS, 60)),
+            { getSystemService(android.os.PowerManager::class.java).isInteractive },
+            { ew, eh -> if (stats.width != ew || stats.height != eh) stats = Stats(ew, eh) }) { bytes, key, ptsUs ->
             stats.frames++; stats.bytes += bytes.size; if (key) stats.keyFrames++
             http.video.sendFrame(bytes, key, ptsUs)
         }.also { it.start() }
@@ -70,12 +83,40 @@ class HostService : Service() {
             }
         } catch (e: Exception) { Log.w(TAG, "wifi lock failed", e) }
 
+        modeThread.execute { RootInput.start(applicationContext) }
+        http.onSessionStart = { s ->
+            // Wait for the switch, so the very first frame already has the client's resolution.
+            try { modeThread.submit { matchClient(s) }.get(45, TimeUnit.SECONDS) }
+            catch (e: Exception) { SessionLog.add("DISPLAY switch did not finish: $e") }
+        }
+        http.onSessionEnd = { modeThread.execute { restoreMode() } }
+        http.control.onClientGone = { RootInput.cancelAll(); modeThread.execute { restoreMode() } }
+
         http.audio.projection = projection
         http.start()
         nsd.start(GameStreamServer.HTTP_PORT)
         running = true
         Log.i(TAG, "Host started")
         return START_NOT_STICKY
+    }
+
+    private fun defaultFps() = AppSettings.int(this, AppSettings.FPS, 60)
+
+    private fun matchClient(s: LaunchSession) {
+        if (!DisplayMode.enabled(this) || !DisplayMode.apply(this, s.width, s.height)) {
+            restoreMode() // a previous client's mode may still be active
+            return
+        }
+        resizeEncoder(s.width, s.height, if (s.fps in 10..240) s.fps else defaultFps())
+    }
+
+    private fun restoreMode() {
+        DisplayMode.restore(this)
+        resizeEncoder(nativeW, nativeH, defaultFps())
+    }
+
+    private fun resizeEncoder(w: Int, h: Int, fps: Int) {
+        encoder?.reconfigure(w, h, fps)
     }
 
     private fun startInForeground() {
@@ -94,6 +135,10 @@ class HostService : Service() {
         try { wifiLock?.release() } catch (_: Exception) {}
         wifiLock = null
         http.stop(); nsd.stop()
+        if (!modeThread.isShutdown) {
+            modeThread.execute { RootInput.stop(); DisplayMode.restore(applicationContext) }
+            modeThread.shutdown() // still runs what is queued
+        }
         running = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()

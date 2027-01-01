@@ -9,6 +9,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 
 class SettingsActivity : Activity() {
     private var pad = 0
@@ -26,12 +27,20 @@ class SettingsActivity : Activity() {
         slider(root, "Scroll speed", AppSettings.SCROLL, 25, 400, 100, "%")
         slider(root, "Touch smoothness: segment length (lower = more real-time, more CPU)", AppSettings.SEGMENT, 1, 40, 10, " ms")
         slider(root, "Screen edge margin (keeps taps away from Home/Back gestures)", AppSettings.EDGE, 0, 60, 28, " dp")
+        toggle(root, "Multi-touch through root (applies on next Start host)", AppSettings.ROOT_TOUCH, DisplayMode.defaultOn) { if (it) askRoot() }
         toggle(root, "Right click = Back", AppSettings.RIGHT_BACK, false)
         toggle(root, "Middle click = Home", AppSettings.MIDDLE_HOME, false)
 
         header(root, "Video (apply on next Start host)")
         slider(root, "Bitrate", AppSettings.BITRATE, 2, 60, 20, " Mbps")
         slider(root, "Encoder frame rate", AppSettings.FPS, 30, 144, 60, " fps")
+
+        toggle(root, "Force software encoder (for broken GPU drivers; nouveau falls back by itself)", AppSettings.FORCE_SW, false)
+        slider(root, "Software encoder: max height (lower = faster)", AppSettings.SW_HEIGHT, 360, 1080, 720, "p")
+        slider(root, "Software encoder: max frame rate", AppSettings.SW_FPS, 15, 60, 60, " fps")
+
+        header(root, "Display (applies on next connection, needs root)")
+        toggle(root, "Match Moonlight's resolution and frame rate while streaming", AppSettings.MATCH_RES, DisplayMode.defaultOn) { if (it) askRoot() }
 
         header(root, "Audio (applies on next connection)")
         toggle(root, "Stream audio", AppSettings.AUDIO_ON, true)
@@ -46,6 +55,16 @@ class SettingsActivity : Activity() {
         setContentView(ScrollView(this).apply {
             addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         })
+    }
+
+    /* Ask for root now, not in the middle of the first connection. */
+    private fun askRoot() {
+        Thread {
+            val ok = DisplayMode.hasRoot()
+            runOnUiThread {
+                Toast.makeText(this, if (ok) "Root OK" else "No root access: this will not work", Toast.LENGTH_LONG).show()
+            }
+        }.start()
     }
 
     private fun header(root: LinearLayout, text: String) {
@@ -80,12 +99,12 @@ class SettingsActivity : Activity() {
         root.addView(bar)
     }
 
-    private fun toggle(root: LinearLayout, title: String, key: String, def: Boolean) {
+    private fun toggle(root: LinearLayout, title: String, key: String, def: Boolean, onChange: (Boolean) -> Unit = {}) {
         root.addView(Switch(this).apply {
             text = title
             isChecked = AppSettings.bool(this@SettingsActivity, key, def)
             setPadding(0, pad, 0, pad)
-            setOnCheckedChangeListener { _, c -> AppSettings.setBool(this@SettingsActivity, key, c) }
+            setOnCheckedChangeListener { _, c -> AppSettings.setBool(this@SettingsActivity, key, c); onChange(c) }
         })
     }
 }

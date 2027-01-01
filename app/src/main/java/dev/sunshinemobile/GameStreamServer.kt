@@ -45,6 +45,11 @@ class GameStreamServer(private val ctx: Context) {
     val video = VideoSender(47998)
     val control = EnetControl(47999).also { it.onInput = { p -> InputParser.handle(p) } }
     val audio = AudioSender(48000, ctx)
+
+    /* Called on /launch and /resume before Moonlight gets its answer, and when the stream ends. */
+    @Volatile var onSessionStart: ((LaunchSession) -> Unit)? = null
+    @Volatile var onSessionEnd: (() -> Unit)? = null
+
     private val probes = listOf(video, control, audio)
 
     private class PairSession(val salt: ByteArray, val clientCert: X509Certificate) {
@@ -161,7 +166,12 @@ class GameStreamServer(private val ctx: Context) {
             "/launch", "/resume" ->
                 if (tls && peer != null && isPaired(peer)) launch(uid, q, host, path == "/resume")
                 else xml("", 401, "Not paired")
-            "/cancel" -> { StreamSession.current = null; SessionLog.add("Session cancelled"); xml("<cancel>1</cancel>") }
+            "/cancel" -> {
+                StreamSession.current = null
+                SessionLog.add("Session cancelled")
+                onSessionEnd?.invoke()
+                xml("<cancel>1</cancel>")
+            }
             else -> xml("", 404, "Not found")
         }
     }
@@ -178,7 +188,7 @@ class GameStreamServer(private val ctx: Context) {
         val rikeyId = q["rikeyid"]?.toIntOrNull()
         if (rikey == null || rikeyId == null) return xml("", 400, "Missing a required launch parameter")
         val mode = (q["mode"] ?: "0x0x0").split("x")
-        StreamSession.current = LaunchSession(
+        val session = LaunchSession(
             uid = uid,
             width = mode.getOrNull(0)?.toIntOrNull() ?: 0,
             height = mode.getOrNull(1)?.toIntOrNull() ?: 0,
@@ -189,7 +199,10 @@ class GameStreamServer(private val ctx: Context) {
             connectData = java.nio.ByteBuffer.wrap(Crypto.random(4)).int.toLong() and 0xFFFFFFFFL
         )
         // The /launch rikey is also the AES key for the legacy control-stream crypto.
-        StreamSession.current?.let { ControlCrypto.setKey(it.rikey) }
+        ControlCrypto.setKey(session.rikey)
+        StreamSession.current = session
+        control.expectClient()
+        onSessionStart?.invoke(session)
         val url = "<sessionUrl0>rtsp://$host:${RtspServer.PORT}</sessionUrl0>"
         return xml(if (resume) "$url<resume>1</resume>" else "$url<gamesession>1</gamesession>")
     }

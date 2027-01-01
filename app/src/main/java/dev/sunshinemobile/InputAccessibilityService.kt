@@ -3,15 +3,18 @@ package dev.sunshinemobile
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.hypot
 
 /*
  * Injects the remote client's input into this phone without root.
@@ -38,6 +41,9 @@ class InputAccessibilityService : AccessibilityService() {
     private var lastY = 0f
     private var gen = 0
     private var lastInputAt = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var retries = 0
 
     private val watchdog = Runnable { onWatchdog() }
     private val idleTick = Runnable {
@@ -51,16 +57,27 @@ class InputAccessibilityService : AccessibilityService() {
         }
     }
 
+    // Keeps pointer mapping right when the resolution is switched or the screen rotates.
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(id: Int) {
+            if (id == Display.DEFAULT_DISPLAY) { refreshSize(); clampCursor() }
+        }
+        override fun onDisplayAdded(id: Int) {}
+        override fun onDisplayRemoved(id: Int) {}
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         refreshSize()
         cx = sw / 2f; cy = sh / 2f
+        getSystemService(DisplayManager::class.java).registerDisplayListener(displayListener, main)
         SessionLog.add("INPUT accessibility service connected ${sw}x${sh}")
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         instance = null
+        getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
         return super.onUnbind(intent)
     }
 
@@ -133,6 +150,7 @@ class InputAccessibilityService : AccessibilityService() {
     }
 
     private fun setDown(d: Boolean) {
+        if (d && !wantDown) { retries = 0; downX = cx; downY = cy }
         wantDown = d
         lastInputAt = SystemClock.elapsedRealtime()
         reconcile()
@@ -214,11 +232,31 @@ class InputAccessibilityService : AccessibilityService() {
                 override fun onCancelled(d: GestureDescription?) {
                     if (myGen != gen) return
                     log("gesture cancelled")
-                    resetStroke()
+                    onCancelledStroke()
                 }
             }, main
         )
         if (!ok) { log("dispatch refused"); resetStroke() }
+    }
+
+    /*
+     * Android sometimes cancels a chained stroke for no visible reason. The app then got a cancel
+     * instead of a click, so press again, or repeat the tap if the pointer is already released.
+     */
+    private fun onCancelledStroke() {
+        val held = wantDown
+        resetStroke()
+        if (retries++ >= 2) return
+        if (held) {
+            wantDown = true
+            beginStroke()
+        } else if (hypot(cx - downX, cy - downY) < 10 * resources.displayMetrics.density) {
+            val p = Path().apply { moveTo(clampX(downX), clampY(downY)) }
+            dispatchGesture(
+                GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 50)).build(),
+                null, null
+            )
+        }
     }
 
     /* The system never answered a segment: ignore it and try to release the finger. */

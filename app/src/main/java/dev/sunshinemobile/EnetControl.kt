@@ -1,8 +1,11 @@
 package dev.sunshinemobile
 
+import android.os.SystemClock
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
+import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -17,26 +20,51 @@ class EnetControl(private val bindPort: Int) : UdpProbe(bindPort, "control") {
     private var udp: DatagramSocket? = null
 
     @Volatile var onIdrRequest: (() -> Unit)? = null
+    /* The client disconnected, went silent, or never showed up after /launch. */
+    @Volatile var onClientGone: (() -> Unit)? = null
     @Volatile var onInput: ((ByteArray) -> Unit)? = null
 
-    private var connected = false
+    @Volatile private var connected = false
+    @Volatile private var deadline = 0L   // elapsedRealtime by which we must hear from the client, 0 = off
+    private var peer: SocketAddress? = null
     private var peerOutId = 0
     private var connectId: ByteArray? = null
     private val lastSeq = IntArray(256)
     private var pingLogs = 0
     private var fragLogs = 0
 
+    /* A new session was launched: forget the old peer and give the new one time to connect. */
+    fun expectClient() {
+        connected = false
+        deadline = SystemClock.elapsedRealtime() + CONNECT_TIMEOUT_MS
+    }
+
+    private fun checkDeadline() {
+        val d = deadline
+        if (d == 0L || SystemClock.elapsedRealtime() < d) return
+        SessionLog.add("ENET client timed out")
+        clientGone()
+    }
+
+    private fun clientGone() {
+        connected = false
+        deadline = 0L
+        onClientGone?.invoke()
+    }
+
     override fun start() {
         active = true
         Thread({
             try {
                 val s = DatagramSocket(null).apply { reuseAddress = true; bind(InetSocketAddress(bindPort)) }
+                s.soTimeout = 1000
                 udp = s
                 SessionLog.add("ENET control listening on $bindPort")
                 val buf = ByteArray(2048)
                 while (active) {
                     val p = DatagramPacket(buf, buf.size)
-                    s.receive(p)
+                    checkDeadline()
+                    try { s.receive(p) } catch (_: SocketTimeoutException) { continue }
                     try {
                         handle(s, p, buf)
                     } catch (e: Exception) {
@@ -107,6 +135,7 @@ class EnetControl(private val bindPort: Int) : UdpProbe(bindPort, "control") {
         val out = ByteBuffer.allocate(1400).order(ByteOrder.BIG_ENDIAN)
         out.putInt(0) // header placeholder (peerID/flags + sentTime), filled in below
         var send = false
+        var gone = false
 
         while (pos + 4 <= len) {
             val cmdByte = buf[pos].toInt() and 0xFF
@@ -133,6 +162,7 @@ class EnetControl(private val bindPort: Int) : UdpProbe(bindPort, "control") {
                         }
                         peerOutId = u16(buf, pos + 4) and 0x0FFF
                         connected = true
+                        peer = p.socketAddress
                         writeAck(out, ch, seq, sentTime)
                         writeVerify(out, buf, pos)
                         send = true
@@ -174,7 +204,7 @@ class EnetControl(private val bindPort: Int) : UdpProbe(bindPort, "control") {
                 writeAck(out, ch, seq, sentTime)
                 send = true
             }
-            if (cmd == 4) connected = false
+            if (cmd == 4 && connected && p.socketAddress == peer) gone = true
             pos += size
         }
 
@@ -183,6 +213,13 @@ class EnetControl(private val bindPort: Int) : UdpProbe(bindPort, "control") {
             out.putShort(2, ((System.nanoTime() / 1_000_000L).toInt() and 0xFFFF).toShort())
             s.send(DatagramPacket(out.array(), 0, out.position(), p.socketAddress))
         }
+        if (gone) clientGone()
+        else if (connected && p.socketAddress == peer) deadline = SystemClock.elapsedRealtime() + SILENCE_TIMEOUT_MS
+    }
+
+    private companion object {
+        const val CONNECT_TIMEOUT_MS = 60_000L
+        const val SILENCE_TIMEOUT_MS = 15_000L
     }
 
     private var decFail = 0

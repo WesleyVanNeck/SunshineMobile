@@ -125,7 +125,8 @@ class RtspServer {
             "OPTIONS" -> reply(out, 200, "OK", cseq)
             "DESCRIBE" -> {
                 val sdp = buildString {
-                    append("a=x-ss-general.featureFlags:0\n")
+                    // 1 = native touch and pen events (multi-touch), which only the root helper can inject
+                    append("a=x-ss-general.featureFlags:${if (RootInput.ready) 1 else 0}\n")
                     append("a=x-ss-general.encryptionSupported:0\n")
                     append("a=x-ss-general.encryptionRequested:0\n")
                     append("a=fmtp:97 surround-params=21101\n")

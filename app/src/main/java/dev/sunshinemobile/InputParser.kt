@@ -15,6 +15,7 @@ object InputParser {
     private const val UTF8 = 0x00000017
     private const val HSCROLL = 0x55000001
     private const val TOUCH = 0x55000002
+    private const val PEN = 0x55000003
 
     private var unknownLogs = 0
     private var warned = false
@@ -36,7 +37,8 @@ object InputParser {
     fun handle(p: ByteArray) {
         if (p.size < 8) return
         val svc = InputAccessibilityService.instance
-        if (svc == null) {
+        val root = RootInput.ready
+        if (svc == null && !root) {
             if (!warned) { warned = true; SessionLog.add("INPUT dropped: enable the Accessibility service in the app") }
             return
         }
@@ -45,20 +47,36 @@ object InputParser {
         val end = minOf(p.size, 4 + size).coerceAtLeast(8)
         val b = p.copyOfRange(8, end)
         when (magic) {
-            REL -> svc.moveRel(be16(b, 0), be16(b, 2))
-            ABS -> svc.moveAbs(be16(b, 0), be16(b, 2), be16(b, 6), be16(b, 8))
-            BTN_DOWN -> if (b.isNotEmpty()) svc.button(b[0].toInt() and 0xFF, true)
-            BTN_UP -> if (b.isNotEmpty()) svc.button(b[0].toInt() and 0xFF, false)
+            // The service also follows the pointer in root mode, because it does the scrolling.
+            REL -> {
+                if (root) RootInput.mouseRel(be16(b, 0), be16(b, 2))
+                svc?.moveRel(be16(b, 0), be16(b, 2))
+            }
+            ABS -> {
+                if (root) RootInput.mouseAbs(be16(b, 0), be16(b, 2), be16(b, 6), be16(b, 8))
+                svc?.moveAbs(be16(b, 0), be16(b, 2), be16(b, 6), be16(b, 8))
+            }
+            BTN_DOWN, BTN_UP -> if (b.isNotEmpty()) {
+                val btn = b[0].toInt() and 0xFF
+                if (root && btn == 1) RootInput.mouseButton(magic == BTN_DOWN)
+                else svc?.button(btn, magic == BTN_DOWN)
+            }
             KEY_DOWN, KEY_UP -> if (b.size >= 4) {
                 val code = (b[1].toInt() and 0xFF) or ((b[2].toInt() and 0xFF) shl 8)
-                svc.key(code and 0xFF, magic == KEY_DOWN, b[3].toInt() and 0xFF)
+                svc?.key(code and 0xFF, magic == KEY_DOWN, b[3].toInt() and 0xFF)
             }
-            SCROLL -> svc.scroll(be16(b, 0), false)
-            HSCROLL -> svc.scroll(be16(b, 0), true)
-            UTF8 -> svc.text(String(b, Charsets.UTF_8).trimEnd('\u0000'))
+            SCROLL -> svc?.scroll(be16(b, 0), false)
+            HSCROLL -> svc?.scroll(be16(b, 0), true)
+            UTF8 -> svc?.text(String(b, Charsets.UTF_8).trimEnd('\u0000'))
             TOUCH -> if (b.size >= 28) {
                 // [type u8][pad u8][rotation u16][pointerId u32][x f32][y f32][pressure f32][major f32][minor f32]
-                svc.touch(b[0].toInt() and 0xFF, le32(b, 4), lef(b, 8), lef(b, 12))
+                val type = b[0].toInt() and 0xFF
+                if (root) RootInput.touch(type, le32(b, 4).toLong() and 0xFFFFFFFFL, lef(b, 8), lef(b, 12))
+                else svc?.touch(type, le32(b, 4), lef(b, 8), lef(b, 12))
+            }
+            PEN -> if (b.size >= 12 && root) {
+                // [type u8][tool u8][buttons u8][pad u8][x f32][y f32]...
+                RootInput.pen(b[0].toInt() and 0xFF, lef(b, 4), lef(b, 8))
             }
             else -> if (unknownLogs++ < 10) {
                 SessionLog.add("INPUT unknown magic=0x" + Integer.toHexString(magic) + " len=${b.size}")

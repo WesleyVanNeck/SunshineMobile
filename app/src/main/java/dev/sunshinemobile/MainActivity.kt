@@ -113,6 +113,9 @@ class MainActivity : Activity() {
         root.addView(logScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
 
+        // The app was killed mid-stream: undo the leftover resolution.
+        if (!HostService.running) Thread { DisplayMode.restore(applicationContext) }.start()
+
         requestPermissions(
             if (Build.VERSION.SDK_INT >= 33)
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO)
