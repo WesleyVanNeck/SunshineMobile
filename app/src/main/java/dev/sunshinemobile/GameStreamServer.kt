@@ -67,6 +67,13 @@ class GameStreamServer(private val ctx: Context) {
         probes.forEach { it.start() }
     }
 
+    /* Stop sending to a client that left, and let go of its fingers and gamepads. */
+    fun clientGone() {
+        video.disconnect()
+        audio.disconnect()
+        RootInput.reset()
+    }
+
     fun stop() {
         running = false
         rtsp.stop()

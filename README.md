@@ -1,6 +1,6 @@
 # Sunshine Mobile
 
-Turn an Android phone or tablet into a Moonlight host. No PC needed, and root only for automatic resolution.
+Turn an Android phone or tablet into a Moonlight host. No PC needed. Root is optional: it adds gamepads, multi-touch and automatic resolution.
 
 > **Early release.** Expect bugs. Not all features are finished.
 
@@ -10,14 +10,16 @@ Turn an Android phone or tablet into a Moonlight host. No PC needed, and root on
 - Screen capture and video streaming (H.264)
 - Touch and mouse input (basic, still buggy)
 - Basic keyboard typing and scrolling
-- Multi-touch (root only)
+- Audio (stereo)
+- Error correction for video and audio
+- Gamepads and multi-touch (root only)
 - Automatic resolution switch to match the Moonlight client (root only, see below)
 - Settings screen (pointer speed, bitrate, frame rate)
 
 ## Not supported yet
-- Audio
-- Gamepads / controllers
-- Error correction, so use fast 5 GHz Wi-Fi
+- Gamepad rumble, motion sensors and touchpads
+- Real surround sound: 5.1 / 7.1 clients connect, but hear stereo on all speakers
+- Audio from apps that forbid audio capture
 
 ## Setup
 1. Download the latest APK from **Releases** and install it.
@@ -38,10 +40,27 @@ disconnect, when the client is silent for 15 seconds, or when you stop the host.
 - If the app was killed mid-stream, open it again to restore the display. By hand:
   `su`, then `wm size reset` and `wm density reset`.
 
+## Root access
+- **Magisk** and the `su` of Android x86 ask for permission the first time.
+- **KernelSU** and **APatch** never ask. Open their manager app, allow **Sunshine Mobile** under
+  Superuser, then close and reopen Sunshine Mobile.
+
+Turning on a root option in Settings checks whether root works.
+
+## Gamepads (root)
+Gamepads connected to the Moonlight client appear on the host as wired Xbox 360 controllers, up to
+16 at once. They are unplugged when the client disconnects. The kernel needs `/dev/uhid`, which
+Android normally has.
+
+## Error correction
+Lost packets are rebuilt by the client instead of freezing the picture until the next key frame.
+The default adds 20% extra data on top of the video bitrate. Raise it in **Settings > Video** on bad
+Wi-Fi, or set it to 0 on a cable.
+
 ## Multi-touch (root)
 With root, touches are injected as real touchscreen events: several fingers, pinch and pen all
 work, and taps do not need the Accessibility service (keyboard, scrolling and the right / middle
-click actions still do). On by default on x86: **Settings > Multi-touch through root**.
+click actions still do). On by default on x86: **Settings > Multi-touch and gamepads through root**.
 Without root, touch uses the Accessibility service with one finger.
 
 ## GPUs without a video encoder (nouveau)

@@ -9,7 +9,7 @@ import android.view.Display
 import java.io.OutputStream
 
 /*
- * Real multi-touch through a root helper process (RootInputMain). While [ready] is false, input
+ * Real multi-touch and gamepads through a root helper process (RootInputMain). While [ready] is false, input
  * goes through InputAccessibilityService instead.
  */
 object RootInput {
@@ -47,13 +47,13 @@ object RootInput {
         if (proc != null || !enabled(c)) return
         ctx = c.applicationContext
         try {
-            val p = ProcessBuilder("su").redirectErrorStream(true).start()
+            val p = Su.shell()
             proc = p
             out = p.outputStream
             send("CLASSPATH='${c.applicationInfo.sourceDir}' exec app_process /system/bin ${RootInputMain::class.java.name}")
             Thread({ watch(p) }, "root-input").start()
         } catch (e: Exception) {
-            SessionLog.add("TOUCH no root, using accessibility: $e")
+            SessionLog.add("TOUCH using accessibility: ${e.message}")
             stop()
             return
         }
@@ -66,7 +66,7 @@ object RootInput {
         var logs = 0
         try {
             p.inputStream.bufferedReader().forEachLine {
-                if (it == "READY") { ready = true; SessionLog.add("TOUCH root multi-touch ready") }
+                if (it == "READY") { ready = true; SessionLog.add("TOUCH root touch and gamepads ready") }
                 else if (logs++ < 20) SessionLog.add("TOUCH helper: $it")
             }
         } catch (_: Exception) {}
@@ -92,6 +92,15 @@ object RootInput {
         send("$cmd $id ${x.coerceIn(0f, sw - 1)} ${y.coerceIn(0f, sh - 1)}")
 
     fun cancelAll() { if (ready) send("c") }
+
+    /* The client is gone: release everything it was holding. */
+    fun reset() { if (ready) { send("c"); send("x") } }
+
+    /* Full state of one gamepad. [mask] has a bit for every gamepad the client still has. */
+    fun gamepad(n: Int, mask: Int, buttons: Int, lt: Int, rt: Int, lx: Int, ly: Int, rx: Int, ry: Int) {
+        if (n !in 0..15) return
+        send(if (mask shr n and 1 == 0) "r $n" else "g $n $buttons $lt $rt $lx $ly $rx $ry")
+    }
 
     /* Moonlight touch / pen event, x and y are 0..1. */
     fun touch(type: Int, id: Long, nx: Float, ny: Float) {

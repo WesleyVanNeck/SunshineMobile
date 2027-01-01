@@ -8,7 +8,8 @@ import java.net.SocketAddress
 /*
  * Owns UDP 47998. Learns the client's address from its ping packets, then sends
  * H.264 frames in Sunshine's NV_VIDEO_PACKET + RTP layout.
- * FEC percentage is 0 for now (no parity packets): fine on a clean LAN.
+ * Each block of data packets is followed by Reed-Solomon parity packets, so the client can
+ * rebuild lost packets without asking for a new key frame.
  */
 class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
     @Volatile private var active = false
@@ -16,7 +17,12 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
     @Volatile private var client: SocketAddress? = null
 
     /* From the ANNOUNCE SDP (x-nv-video[0].packetSize). Moonlight sent 1392. */
-    @Volatile var packetSize = 1392
+    private var packetSize = 1392
+    private var minParity = 2
+    private var announce: Map<String, String>? = null
+
+    /* Parity packets as a percentage of the data packets. 0 = off. */
+    @Volatile var fecPercent = 20
 
     /* SPS+PPS in Annex B (with start codes), prepended to key frames that lack them. */
     @Volatile var codecConfig: ByteArray? = null
@@ -88,6 +94,8 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
         }, "video-udp").start()
     }
 
+    fun disconnect() { client = null }
+
     override fun stop() {
         active = false
         client = null
@@ -127,6 +135,13 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
         lastSendNs = t0
         lastPtsUs = ptsUs
 
+        val ann = StreamSession.current?.announce
+        if (ann != null && ann !== announce) {
+            announce = ann
+            packetSize = ann["x-nv-video[0].packetSize"]?.trim()?.toIntOrNull()?.takeIf { it in 256..1456 } ?: 1392
+            minParity = ann["x-nv-vqos[0].fec.minRequiredFecPackets"]?.trim()?.toIntOrNull()?.coerceIn(0, 8) ?: 2
+        }
+
         val cfg = codecConfig
         val prefix = if (isKey && cfg != null && !startsWithSps(frame)) cfg else ByteArray(0)
 
@@ -146,7 +161,10 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
         System.arraycopy(prefix, 0, body, 8, prefix.size)
         System.arraycopy(frame, 0, body, 8 + prefix.size, frame.size)
 
-        val maxShards = 255
+        // Data + parity packets of one block must fit in 255, and a frame has at most 4 blocks.
+        var fec = fecPercent
+        var maxShards = 255 * 100 / (100 + fec)
+        if (n > maxShards * 4) { fec = 0; maxShards = 255 }
         val blocks = (n + maxShards - 1) / maxShards
         if (blocks > 4) {
             SessionLog.add("VIDEO frame too large ($n packets), dropped")
@@ -160,8 +178,12 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
                 val first = b * perBlock
                 val count = minOf(perBlock, n - first)
                 if (count <= 0) break
+                var parity = (count * fec + 99) / 100
+                var pct = fec
+                if (fec > 0 && parity < minParity) { parity = minParity; pct = 100 * parity / count }
+                val shards = Array(count) { ByteArray(blockSize) }
                 for (x in 0 until count) {
-                    val pkt = ByteArray(blockSize)
+                    val pkt = shards[x]
                     val seq = (lowSeq + x) and 0xFFFF
                     pkt[0] = 0x90.toByte()                       // RTP v2 + extension flag
                     pkt[2] = (seq shr 8).toByte()
@@ -179,11 +201,28 @@ class VideoSender(private val bindPort: Int) : UdpProbe(bindPort, "video") {
                     pkt[24] = flags.toByte()
                     pkt[26] = 0x10                               // multiFecFlags
                     pkt[27] = ((b shl 4) or ((blocks - 1) shl 6)).toByte()
-                    putLe32(pkt, 28, (x shl 12) or (count shl 22)) // fecInfo, 0% parity
                     System.arraycopy(body, (first + x) * chunk, pkt, 32, chunk)
+                    putLe32(pkt, 28, (x shl 12) or (count shl 22) or (pct shl 4)) // fecInfo
                     s.send(DatagramPacket(pkt, pkt.size, dst))
                 }
-                lowSeq = (lowSeq + count) and 0xFFFF
+                // Parity is calculated after the data is out, so it adds no delay when nothing is lost.
+                if (parity > 0) {
+                    for (pkt in shards) putLe32(pkt, 28, 0) // the client does not count fecInfo in
+                    val rows = Fec.matrix(count, parity)
+                    for (j in 0 until parity) {
+                        val pkt = ByteArray(blockSize)
+                        Fec.encode(rows[j], shards, 16, pkt, 16, blockSize - 16)
+                        System.arraycopy(shards[0], 0, pkt, 0, 16)      // RTP header
+                        val seq = (lowSeq + count + j) and 0xFFFF
+                        pkt[2] = (seq shr 8).toByte()
+                        pkt[3] = seq.toByte()
+                        putLe32(pkt, 20, frameIndex)
+                        pkt[27] = shards[0][27]                         // multiFecBlocks
+                        putLe32(pkt, 28, ((count + j) shl 12) or (count shl 22) or (pct shl 4))
+                        s.send(DatagramPacket(pkt, pkt.size, dst))
+                    }
+                }
+                lowSeq = (lowSeq + count + parity) and 0xFFFF
                 packetIndex = (packetIndex + count) and 0xFFFFFF
             }
         } catch (e: Exception) {

@@ -1,6 +1,7 @@
 package dev.sunshinemobile
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -27,7 +28,7 @@ class SettingsActivity : Activity() {
         slider(root, "Scroll speed", AppSettings.SCROLL, 25, 400, 100, "%")
         slider(root, "Touch smoothness: segment length (lower = more real-time, more CPU)", AppSettings.SEGMENT, 1, 40, 10, " ms")
         slider(root, "Screen edge margin (keeps taps away from Home/Back gestures)", AppSettings.EDGE, 0, 60, 28, " dp")
-        toggle(root, "Multi-touch through root (applies on next Start host)", AppSettings.ROOT_TOUCH, DisplayMode.defaultOn) { if (it) askRoot() }
+        toggle(root, "Multi-touch and gamepads through root (applies on next Start host)", AppSettings.ROOT_TOUCH, DisplayMode.defaultOn) { if (it) askRoot() }
         toggle(root, "Right click = Back", AppSettings.RIGHT_BACK, false)
         toggle(root, "Middle click = Home", AppSettings.MIDDLE_HOME, false)
 
@@ -35,6 +36,7 @@ class SettingsActivity : Activity() {
         slider(root, "Bitrate", AppSettings.BITRATE, 2, 60, 20, " Mbps")
         slider(root, "Encoder frame rate", AppSettings.FPS, 30, 144, 60, " fps")
 
+        slider(root, "Error correction: extra data against packet loss (0 = off)", AppSettings.FEC, 0, 50, 20, "%")
         toggle(root, "Force software encoder (for broken GPU drivers; nouveau falls back by itself)", AppSettings.FORCE_SW, false)
         slider(root, "Software encoder: max height (lower = faster)", AppSettings.SW_HEIGHT, 360, 1080, 720, "p")
         slider(root, "Software encoder: max frame rate", AppSettings.SW_FPS, 15, 60, 60, " fps")
@@ -62,7 +64,8 @@ class SettingsActivity : Activity() {
         Thread {
             val ok = DisplayMode.hasRoot()
             runOnUiThread {
-                Toast.makeText(this, if (ok) "Root OK" else "No root access: this will not work", Toast.LENGTH_LONG).show()
+                if (ok) Toast.makeText(this, "Root OK", Toast.LENGTH_SHORT).show()
+                else if (!isFinishing) AlertDialog.Builder(this).setMessage(Su.HELP).setPositiveButton("OK", null).show()
             }
         }.start()
     }

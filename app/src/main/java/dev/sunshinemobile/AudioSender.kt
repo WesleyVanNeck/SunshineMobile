@@ -21,7 +21,8 @@ import java.net.SocketAddress
 /*
  * Owns UDP 48000. Learns the client's address from its ping packets, then captures the
  * phone's playback audio (AudioPlaybackCapture, API 29+), encodes it as stereo Opus and sends
- * it as RTP (payload type 97), one Opus frame per packet. No encryption, no FEC.
+ * it as RTP (payload type 97), one Opus frame per packet, and 2 parity packets
+ * after every 4 so the client can rebuild lost ones.
  * Apps that forbid audio capture (allowAudioPlaybackCapture=false) are silent.
  */
 class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProbe(bindPort, "audio") {
@@ -64,6 +65,12 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
         }, "audio-udp").start()
     }
 
+    /* The next client starts a new capture, because it may ask for another packet duration. */
+    fun disconnect() {
+        client = null
+        captureRun = false
+    }
+
     override fun stop() {
         active = false
         captureRun = false
@@ -77,7 +84,10 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
             SessionLog.add("AUDIO disabled in settings")
             return
         }
-        if (capture?.isAlive == true) return
+        capture?.let {
+            if (it.isAlive && captureRun) return
+            it.join(1000) // still shutting down after the previous client
+        }
         val mp = projection
         if (mp == null) { SessionLog.add("AUDIO no screen-capture permission yet"); return }
         captureRun = true
@@ -135,6 +145,13 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
         return total
     }
 
+    /* [RTP header, type 127][shard u8][97][base seq BE16][base timestamp BE32][ssrc u32] */
+    private fun fillFecHeader(p: ByteArray, shard: Int, lastSeq: Int, baseTs: Int) {
+        val b = java.nio.ByteBuffer.wrap(p)
+        b.put(0x80.toByte()).put(127).putShort((lastSeq + 1 + shard).toShort()).putInt(baseTs).putInt(0)
+        b.put(shard.toByte()).put(97).putShort((lastSeq - 3).toShort()).putInt(baseTs).putInt(0)
+    }
+
     /* Opus frame length in ms, as requested by the client in ANNOUNCE (default 5). */
     private fun packetMs(): Int {
         val v = StreamSession.current?.announce?.get("x-nv-aqos.packetDuration")?.trim()?.toIntOrNull() ?: 5
@@ -176,6 +193,7 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
 
             val enc = OpusEncoder(48000, 2, OpusApplication.OPUS_APPLICATION_RESTRICTED_LOWDELAY)
             enc.setBitrate(AppSettings.int(ctx, AppSettings.AUDIO_KBPS, 96) * 1000)
+            enc.setUseVBR(false) // parity needs packets of equal size
             enc.setSignalType(OpusSignal.OPUS_SIGNAL_MUSIC)
             enc.setComplexity(1) // pure-Java Opus: keep it light so it doesn't hold up video
 
@@ -186,6 +204,9 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
             val opus = ByteArray(1275)
             val pkt = ByteArray(12 + 1275 + 16) // room for AES padding
             val dgram = DatagramPacket(pkt, pkt.size)
+            val shards = Array(4) { ByteArray(1275 + 16) }
+            val shardLen = IntArray(4)
+            val fecPkt = ByteArray(24 + 1275 + 16)
             val testTone = AppSettings.bool(ctx, AppSettings.AUDIO_TEST, false) // read once, not 200x per second
             var seq = 0
             var ts = 0
@@ -226,6 +247,17 @@ class AudioSender(private val bindPort: Int, private val ctx: Context) : UdpProb
                     dgram.setData(pkt, 0, 12 + plen)
                     dgram.socketAddress = to
                     udp?.send(dgram)
+                    val i = seq and 3
+                    System.arraycopy(pkt, 12, shards[i], 0, plen)
+                    shardLen[i] = plen
+                    if (i == 3 && shardLen.all { it == plen }) {
+                        for (j in 0..1) {
+                            fillFecHeader(fecPkt, j, seq, ts - 3 * ms)
+                            Fec.encode(Fec.AUDIO[j], shards, 0, fecPkt, 24, plen)
+                            dgram.setData(fecPkt, 0, 24 + plen)
+                            udp?.send(dgram)
+                        }
+                    }
                 } catch (e: Exception) {
                     SessionLog.add("AUDIO send error: $e")
                 }

@@ -12,6 +12,7 @@ object AppSettings {
     const val MIDDLE_HOME = "middle_click_home"
     const val BITRATE = "bitrate_mbps"
     const val FPS = "fps"
+    const val FEC = "fec_percent"
     const val FORCE_SW = "force_software_encoder"
     const val SW_HEIGHT = "software_max_height"
     const val SW_FPS = "software_max_fps"

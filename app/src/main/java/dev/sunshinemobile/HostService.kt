@@ -70,6 +70,7 @@ class HostService : Service() {
             stats.frames++; stats.bytes += bytes.size; if (key) stats.keyFrames++
             http.video.sendFrame(bytes, key, ptsUs)
         }.also { it.start() }
+        http.video.fecPercent = AppSettings.int(this, AppSettings.FEC, 20)
         http.video.onClientReady = { encoder?.requestKeyFrame() }
         http.control.onIdrRequest = {
             val now = android.os.SystemClock.elapsedRealtime()
@@ -89,8 +90,8 @@ class HostService : Service() {
             try { modeThread.submit { matchClient(s) }.get(45, TimeUnit.SECONDS) }
             catch (e: Exception) { SessionLog.add("DISPLAY switch did not finish: $e") }
         }
-        http.onSessionEnd = { modeThread.execute { restoreMode() } }
-        http.control.onClientGone = { RootInput.cancelAll(); modeThread.execute { restoreMode() } }
+        http.onSessionEnd = { http.clientGone(); modeThread.execute { restoreMode() } }
+        http.control.onClientGone = { http.clientGone(); modeThread.execute { restoreMode() } }
 
         http.audio.projection = projection
         http.start()

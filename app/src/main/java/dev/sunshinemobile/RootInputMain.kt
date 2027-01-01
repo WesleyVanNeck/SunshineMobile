@@ -12,6 +12,8 @@ import android.view.MotionEvent
  * real touchscreen events. One command per line on stdin, coordinates in pixels:
  *   d <id> <x> <y>   finger down      m <id> <x> <y>   finger move
  *   u <id> <x> <y>   finger up        c                cancel all fingers
+ *   g <n> <buttons> <lt> <rt> <lx> <ly> <rx> <ry>      gamepad state (plugs it in if needed)
+ *   r <n>            unplug gamepad   x                unplug all gamepads
  */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
 object RootInputMain {
@@ -19,6 +21,7 @@ object RootInputMain {
 
     private val fingers = ArrayList<Finger>()
     private var downTime = 0L
+    private val pads = HashMap<Int, UhidGamepad>()
 
     private val inject: (InputEvent) -> Unit by lazy {
         val binder = Class.forName("android.os.ServiceManager")
@@ -39,8 +42,13 @@ object RootInputMain {
             while (true) {
                 val p = (readLine() ?: break).split(" ")
                 try {
-                    if (p[0] == "c") cancel()
-                    else handle(p[0], p[1].toLong(), p[2].toFloat(), p[3].toFloat())
+                    when (p[0]) {
+                        "c" -> cancel()
+                        "g" -> gamepad(IntArray(p.size - 1) { p[it + 1].toInt() })
+                        "r" -> pads.remove(p[1].toInt())?.close()
+                        "x" -> { pads.values.forEach { it.close() }; pads.clear() }
+                        else -> handle(p[0], p[1].toLong(), p[2].toFloat(), p[3].toFloat())
+                    }
                 } catch (e: Exception) {
                     println("inject failed: ${e.cause ?: e}")
                 }
@@ -71,6 +79,11 @@ object RootInputMain {
             send(if (fingers.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP, fingers.indexOf(f))
             fingers.remove(f)
         }
+    }
+
+    private fun gamepad(a: IntArray) {
+        val pad = pads.getOrPut(a[0]) { UhidGamepad(a[0]).also { println("gamepad ${a[0] + 1} connected") } }
+        pad.update(a[1], a[2], a[3], a[4], a[5], a[6], a[7])
     }
 
     private fun cancel() {

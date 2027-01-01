@@ -130,6 +130,10 @@ class RtspServer {
                     append("a=x-ss-general.encryptionSupported:0\n")
                     append("a=x-ss-general.encryptionRequested:0\n")
                     append("a=fmtp:97 surround-params=21101\n")
+                    // Android only lets us capture stereo. A client set to 5.1 / 7.1 refuses to connect without
+                    // a matching entry, so map our left / right (0 / 1) onto its speakers (LFE is last).
+                    append("a=fmtp:97 surround-params=611010010\n")
+                    append("a=fmtp:97 surround-params=81101001010\n")
                 }
                 reply(out, 200, "OK", cseq, payload = sdp)
             }

@@ -91,17 +91,17 @@ object DisplayMode {
     private fun find(out: String, label: String): String? =
         Regex("$label: *(\\S+)").find(out)?.groupValues?.get(1)
 
-    /* Commands go through stdin because su variants disagree about "-c". Null = no su, or timeout. */
+    /* Runs a command as root. Null = no su, or timeout. */
     private fun su(cmd: String, timeoutSec: Long = 10): String? {
         var proc: Process? = null
         return try {
-            proc = ProcessBuilder("su").redirectErrorStream(true).start()
+            proc = Su.shell()
             proc.outputStream.use { it.write("$cmd\nexit\n".toByteArray()) }
             if (!proc.waitFor(timeoutSec, TimeUnit.SECONDS)) {
                 SessionLog.add("DISPLAY su timed out"); null
             } else proc.inputStream.bufferedReader().readText()
         } catch (e: Exception) {
-            SessionLog.add("DISPLAY su failed: $e"); null
+            SessionLog.add("DISPLAY ${e.message}"); null
         } finally {
             proc?.destroy()
         }

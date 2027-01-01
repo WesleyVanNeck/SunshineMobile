@@ -16,12 +16,17 @@ object InputParser {
     private const val HSCROLL = 0x55000001
     private const val TOUCH = 0x55000002
     private const val PEN = 0x55000003
+    private const val GAMEPAD = 0x0000000C
+    private const val GAMEPAD_ARRIVAL = 0x55000004
 
     private var unknownLogs = 0
     private var warned = false
+    private var padWarned = false
 
     private fun be16(a: ByteArray, o: Int): Int =
         if (o + 2 > a.size) 0 else ((a[o].toInt() shl 8) or (a[o + 1].toInt() and 0xFF)).toShort().toInt()
+
+    private fun le16(a: ByteArray, o: Int): Int = ((a[o].toInt() and 0xFF) or (a[o + 1].toInt() shl 8)).toShort().toInt()
 
     private fun be32(a: ByteArray, o: Int): Int =
         ((a[o].toInt() and 0xFF) shl 24) or ((a[o + 1].toInt() and 0xFF) shl 16) or
@@ -78,6 +83,14 @@ object InputParser {
                 // [type u8][tool u8][buttons u8][pad u8][x f32][y f32]...
                 RootInput.pen(b[0].toInt() and 0xFF, lef(b, 4), lef(b, 8))
             }
+            GAMEPAD -> if (b.size >= 20) {
+                // [0x1A u16][number u16][mask u16][0x14 u16][buttons u16][lt u8][rt u8][lx][ly][rx][ry s16]...
+                if (root) RootInput.gamepad(
+                    le16(b, 2), le16(b, 4), le16(b, 8) and 0xFFFF, b[10].toInt() and 0xFF, b[11].toInt() and 0xFF,
+                    le16(b, 12), le16(b, 14), le16(b, 16), le16(b, 18)
+                ) else if (!padWarned) { padWarned = true; SessionLog.add("INPUT gamepads need root (Settings)") }
+            }
+            GAMEPAD_ARRIVAL -> {} // the first state packet plugs the gamepad in
             else -> if (unknownLogs++ < 10) {
                 SessionLog.add("INPUT unknown magic=0x" + Integer.toHexString(magic) + " len=${b.size}")
             }

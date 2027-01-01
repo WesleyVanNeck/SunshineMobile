@@ -11,8 +11,8 @@ android {
         applicationId = "dev.sunshinemobile"
         minSdk = 29          // AudioPlaybackCapture needs API 29+
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 3
+        versionName = "0.2.0"
     }
     signingConfigs {
         getByName("debug") {
